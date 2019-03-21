@@ -35,13 +35,14 @@ import java.lang.annotation.RetentionPolicy;
 import java.nio.ByteBuffer;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /**
  * IkeSaPayload represents a Security Association payload. It contains one or more {@link Proposal}.
  *
  * @see <a href="https://tools.ietf.org/html/rfc7296#section-3.3">RFC 7296, Internet Key Exchange
- *     Protocol Version 2 (IKEv2).
+ *     Protocol Version 2 (IKEv2)</a>
  */
 public final class IkeSaPayload extends IkePayload {
     public final List<Proposal> proposalList;
@@ -61,6 +62,8 @@ public final class IkeSaPayload extends IkePayload {
             Proposal proposal = Proposal.readFrom(inputBuffer);
             proposalList.add(proposal);
         }
+        // TODO: Verify that in a responding IKE message, there must be only one proposal in
+        // IkeSaPayload and there is must be only one transform for each necessary transform type.
     }
 
     @VisibleForTesting
@@ -75,7 +78,7 @@ public final class IkeSaPayload extends IkePayload {
      * contains multiple {@link Transform}.
      *
      * @see <a href="https://tools.ietf.org/html/rfc7296#section-3.3.1">RFC 7296, Internet Key
-     *     Exchange Protocol Version 2 (IKEv2).
+     *     Exchange Protocol Version 2 (IKEv2)</a>
      *     <p>Proposals with an unrecognized Protocol ID, containing an unrecognized Transform Type
      *     or lacking a necessary Transform Type shall be ignored when processing a received SA
      *     Payload.
@@ -175,7 +178,7 @@ public final class IkeSaPayload extends IkePayload {
      * types. It may contain one or more {@link Attribute}.
      *
      * @see <a href="https://tools.ietf.org/html/rfc7296#section-3.3.2">RFC 7296, Internet Key
-     *     Exchange Protocol Version 2 (IKEv2).
+     *     Exchange Protocol Version 2 (IKEv2)</a>
      *     <p>Transforms with unrecognized Transform ID or containing unrecognized Attribute Type
      *     shall be ignored when processing received SA payload.
      */
@@ -317,7 +320,7 @@ public final class IkeSaPayload extends IkePayload {
      * specifying the key length.
      *
      * @see <a href="https://tools.ietf.org/html/rfc7296#section-3.3.2">RFC 7296, Internet Key
-     *     Exchange Protocol Version 2 (IKEv2).
+     *     Exchange Protocol Version 2 (IKEv2)</a>
      */
     public static final class EncryptionTransform extends Transform {
         private static final int KEY_LEN_UNASSIGNED = 0;
@@ -373,6 +376,19 @@ public final class IkeSaPayload extends IkePayload {
                 }
                 validateKeyLength();
             }
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(type, id, keyLength);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (!(o instanceof EncryptionTransform)) return false;
+
+            EncryptionTransform other = (EncryptionTransform) o;
+            return (type == other.type && id == other.id && keyLength == other.keyLength);
         }
 
         @Override
@@ -451,7 +467,7 @@ public final class IkeSaPayload extends IkePayload {
      * PrfTransform represents an pseudorandom function.
      *
      * @see <a href="https://tools.ietf.org/html/rfc7296#section-3.3.2">RFC 7296, Internet Key
-     *     Exchange Protocol Version 2 (IKEv2).
+     *     Exchange Protocol Version 2 (IKEv2)</a>
      */
     public static final class PrfTransform extends Transform {
         /**
@@ -473,6 +489,19 @@ public final class IkeSaPayload extends IkePayload {
         protected PrfTransform(int id, List<Attribute> attributeList)
                 throws InvalidSyntaxException {
             super(Transform.TRANSFORM_TYPE_PRF, id, attributeList);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(type, id);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (!(o instanceof PrfTransform)) return false;
+
+            PrfTransform other = (PrfTransform) o;
+            return (type == other.type && id == other.id);
         }
 
         @Override
@@ -499,7 +528,7 @@ public final class IkeSaPayload extends IkePayload {
      * provided, choosing any of them are acceptable.
      *
      * @see <a href="https://tools.ietf.org/html/rfc7296#section-3.3.2">RFC 7296, Internet Key
-     *     Exchange Protocol Version 2 (IKEv2).
+     *     Exchange Protocol Version 2 (IKEv2)</a>
      */
     public static final class IntegrityTransform extends Transform {
         /**
@@ -521,6 +550,19 @@ public final class IkeSaPayload extends IkePayload {
         protected IntegrityTransform(int id, List<Attribute> attributeList)
                 throws InvalidSyntaxException {
             super(Transform.TRANSFORM_TYPE_INTEG, id, attributeList);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(type, id);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (!(o instanceof IntegrityTransform)) return false;
+
+            IntegrityTransform other = (IntegrityTransform) o;
+            return (type == other.type && id == other.id);
         }
 
         @Override
@@ -547,7 +589,7 @@ public final class IkeSaPayload extends IkePayload {
      * choosing any of them are acceptable.
      *
      * @see <a href="https://tools.ietf.org/html/rfc7296#section-3.3.2">RFC 7296, Internet Key
-     *     Exchange Protocol Version 2 (IKEv2).
+     *     Exchange Protocol Version 2 (IKEv2)</a>
      */
     public static final class DhGroupTransform extends Transform {
         /**
@@ -569,6 +611,19 @@ public final class IkeSaPayload extends IkePayload {
         protected DhGroupTransform(int id, List<Attribute> attributeList)
                 throws InvalidSyntaxException {
             super(Transform.TRANSFORM_TYPE_DH, id, attributeList);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(type, id);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (!(o instanceof DhGroupTransform)) return false;
+
+            DhGroupTransform other = (DhGroupTransform) o;
+            return (type == other.type && id == other.id);
         }
 
         @Override
@@ -595,7 +650,7 @@ public final class IkeSaPayload extends IkePayload {
      * numbers. The Transform ID of EsnTransform in outbound packets is not user configurable.
      *
      * @see <a href="https://tools.ietf.org/html/rfc7296#section-3.3.2">RFC 7296, Internet Key
-     *     Exchange Protocol Version 2 (IKEv2).
+     *     Exchange Protocol Version 2 (IKEv2)</a>
      */
     public static final class EsnTransform extends Transform {
         @Retention(RetentionPolicy.SOURCE)
@@ -623,6 +678,19 @@ public final class IkeSaPayload extends IkePayload {
         protected EsnTransform(int id, List<Attribute> attributeList)
                 throws InvalidSyntaxException {
             super(Transform.TRANSFORM_TYPE_ESN, id, attributeList);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(type, id);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (!(o instanceof EsnTransform)) return false;
+
+            EsnTransform other = (EsnTransform) o;
+            return (type == other.type && id == other.id);
         }
 
         @Override
@@ -683,7 +751,7 @@ public final class IkeSaPayload extends IkePayload {
      * <p>Currently only Key Length type is supported
      *
      * @see <a href="https://tools.ietf.org/html/rfc7296#section-3.3.5">RFC 7296, Internet Key
-     *     Exchange Protocol Version 2 (IKEv2).
+     *     Exchange Protocol Version 2 (IKEv2)</a>
      */
     public abstract static class Attribute {
         @Retention(RetentionPolicy.SOURCE)
