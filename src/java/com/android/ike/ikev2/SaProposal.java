@@ -22,11 +22,14 @@ import android.util.ArraySet;
 import com.android.ike.ikev2.message.IkePayload;
 import com.android.ike.ikev2.message.IkeSaPayload.DhGroupTransform;
 import com.android.ike.ikev2.message.IkeSaPayload.EncryptionTransform;
+import com.android.ike.ikev2.message.IkeSaPayload.EsnTransform;
 import com.android.ike.ikev2.message.IkeSaPayload.IntegrityTransform;
 import com.android.ike.ikev2.message.IkeSaPayload.PrfTransform;
+import com.android.ike.ikev2.message.IkeSaPayload.Transform;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
+import java.util.Arrays;
 import java.util.Set;
 
 /**
@@ -143,6 +146,8 @@ public final class SaProposal {
     final IntegrityTransform[] mIntegrityAlgorithms;
     /** Package private */
     final DhGroupTransform[] mDhGroups;
+    /** Package private */
+    final EsnTransform[] mEsns;
 
     private SaProposal(
             @IkePayload.ProtocolId int protocol,
@@ -155,11 +160,76 @@ public final class SaProposal {
         mPseudorandomFunctions = prfs;
         mIntegrityAlgorithms = integrityAlgos;
         mDhGroups = dhGroups;
+
+        if (protocol == IkePayload.PROTOCOL_ID_IKE) {
+            // Do not negotiate ESN for IKE SA proposal
+            mEsns = new EsnTransform[0];
+        } else {
+            // Do not support negotiating Child SAs using extended sequence numbers.
+            mEsns = new EsnTransform[] {new EsnTransform()};
+        }
+    }
+
+    /**
+     * Construct SaProposal from a decoded inbound IKE packet, only called by IkeSaPayload.
+     *
+     * @param protocol IP protocol ID
+     * @param encryptionAlgos encryption algorithms decoded from inbound IKE packet.
+     * @param prfs pseudorandom functions decoded from inbound IKE packet.
+     * @param integrityAlgos integrity algorithms decoded from inbound IKE packet.
+     * @param dhGroups Dh groups decoded from inbound IKE packet.
+     * @param esns ESN policies decoded from IKE packet.
+     */
+    public SaProposal(
+            @IkePayload.ProtocolId int protocol,
+            EncryptionTransform[] encryptionAlgos,
+            PrfTransform[] prfs,
+            IntegrityTransform[] integrityAlgos,
+            DhGroupTransform[] dhGroups,
+            EsnTransform[] esns) {
+        mProtocolId = protocol;
+        mEncryptionAlgorithms = encryptionAlgos;
+        mPseudorandomFunctions = prfs;
+        mIntegrityAlgorithms = integrityAlgos;
+        mDhGroups = dhGroups;
+        mEsns = esns;
+    }
+
+    /**
+     * Check if the current SaProposal from the SA responder is consistent with the selected
+     * reqProposal from the SA initiator.
+     *
+     * @param reqProposal selected SaProposal from SA initiator
+     * @return if current SaProposal from SA responder is consistent with the selected reqProposal
+     *     from SA initiator.
+     */
+    public boolean isNegotiatedFrom(SaProposal reqProposal) {
+        return isTransformSelectedFrom(mEncryptionAlgorithms, reqProposal.mEncryptionAlgorithms)
+                && isTransformSelectedFrom(
+                        mPseudorandomFunctions, reqProposal.mPseudorandomFunctions)
+                && isTransformSelectedFrom(mIntegrityAlgorithms, reqProposal.mIntegrityAlgorithms)
+                && isTransformSelectedFrom(mDhGroups, reqProposal.mDhGroups)
+                && isTransformSelectedFrom(mEsns, reqProposal.mEsns);
+    }
+
+    /** Package private */
+    static boolean isTransformSelectedFrom(Transform[] selected, Transform[] selectFrom) {
+        // If the selected proposal has multiple transforms with the same type, the responder MUST
+        // choose a single one.
+        if ((selected.length > 1) || (selected.length == 0) != (selectFrom.length == 0)) {
+            return false;
+        }
+
+        if (selected.length == 0) return true;
+
+        return Arrays.asList(selectFrom).contains(selected[0]);
     }
 
     /**
      * This class can be used to incrementally construct a SaProposal. SaProposal instances are
      * immutable once built.
+     *
+     * <p>TODO: Support users to add algorithms from most preferred to least preferred.
      */
     public static final class Builder {
         private static final String ERROR_TAG = "Invalid SA Proposal: ";
@@ -209,24 +279,89 @@ public final class SaProposal {
                         ERROR_TAG + "Encryption algorithm must be proposed.");
             }
 
-            return (EncryptionTransform[]) mProposedEncryptAlgos.toArray();
+            return mProposedEncryptAlgos.toArray(
+                    new EncryptionTransform[mProposedEncryptAlgos.size()]);
         }
 
         private PrfTransform[] buildPrfsOrThrow() {
-            // TODO: Validate that PRF must be proposed for IKE SA and PRF must not be
-            // proposed for Child SA.
-            throw new UnsupportedOperationException("Cannot validate user proposed algorithm.");
+            if (mIsIkeProposal == mProposedPrfs.isEmpty()) {
+                throw new IllegalArgumentException(
+                        ERROR_TAG + "Invalid PRF configuration for this SA Proposal.");
+            }
+
+            return mProposedPrfs.toArray(new PrfTransform[mProposedPrfs.size()]);
         }
 
-        private IntegrityTransform[] buildIntegAlgosOrThrow() {
-            // TODO: Validate proposed integrity algorithms according to existence of AEAD.
-            throw new UnsupportedOperationException("Cannot validate user proposed algorithm.");
+        private IntegrityTransform[] buildIntegAlgosForIkeOrThrow() {
+            // When building IKE SA Proposal with normal-mode ciphers, mProposedIntegrityAlgos must
+            // not be empty and must not have INTEGRITY_ALGORITHM_NONE. When building IKE SA
+            // Proposal with combined-mode ciphers, mProposedIntegrityAlgos must be either empty or
+            // only have INTEGRITY_ALGORITHM_NONE.
+            if (mProposedIntegrityAlgos.isEmpty() && !mHasAead) {
+                throw new IllegalArgumentException(
+                        ERROR_TAG
+                                + "Integrity algorithm "
+                                + "must be proposed with normal ciphers in IKE proposal.");
+            }
+
+            for (IntegrityTransform transform : mProposedIntegrityAlgos) {
+                if ((transform.id == INTEGRITY_ALGORITHM_NONE) != mHasAead) {
+                    throw new IllegalArgumentException(
+                            ERROR_TAG
+                                    + "Invalid integrity algorithm configuration"
+                                    + " for this SA Proposal");
+                }
+            }
+
+            return mProposedIntegrityAlgos.toArray(
+                    new IntegrityTransform[mProposedIntegrityAlgos.size()]);
         }
 
-        private DhGroupTransform[] buildDhGroupsOrThrow() {
-            // TODO: Validate proposed DH groups according to the usage of SaProposal (for
-            // IKE SA, for first Child SA or for addtional Child SA)
-            throw new UnsupportedOperationException("Cannot validate user proposed algorithm.");
+        private IntegrityTransform[] buildIntegAlgosForChildOrThrow() {
+            // When building Child SA Proposal with normal-mode ciphers, there is no contraint on
+            // integrity algorithm. When building Child SA Proposal with combined-mode ciphers,
+            // mProposedIntegrityAlgos must be either empty or only have INTEGRITY_ALGORITHM_NONE.
+            for (IntegrityTransform transform : mProposedIntegrityAlgos) {
+                if (transform.id != INTEGRITY_ALGORITHM_NONE && mHasAead) {
+                    throw new IllegalArgumentException(
+                            ERROR_TAG
+                                    + "Only INTEGRITY_ALGORITHM_NONE can be"
+                                    + " proposed with combined-mode ciphers in any proposal.");
+                }
+            }
+
+            return mProposedIntegrityAlgos.toArray(
+                    new IntegrityTransform[mProposedIntegrityAlgos.size()]);
+        }
+
+        private DhGroupTransform[] buildDhGroupsForIkeOrThrow() {
+            if (mProposedDhGroups.isEmpty()) {
+                throw new IllegalArgumentException(
+                        ERROR_TAG + "DH group must be proposed in IKE SA proposal.");
+            }
+
+            for (DhGroupTransform transform : mProposedDhGroups) {
+                if (transform.id == DH_GROUP_NONE) {
+                    throw new IllegalArgumentException(
+                            ERROR_TAG
+                                    + "None-value DH group must not"
+                                    + " be proposed in IKE SA proposal");
+                }
+            }
+
+            return mProposedDhGroups.toArray(new DhGroupTransform[mProposedDhGroups.size()]);
+        }
+
+        private DhGroupTransform[] buildDhGroupsForChildOrThrow() {
+            for (DhGroupTransform transform : mProposedDhGroups) {
+                if (transform.id != DH_GROUP_NONE && mIsFirstChild) {
+                    throw new IllegalArgumentException(
+                            ERROR_TAG
+                                    + "Only DH_GROUP_NONE can be"
+                                    + " proposed in first Child SA proposal.");
+                }
+            }
+            return mProposedDhGroups.toArray(new DhGroupTransform[mProposedDhGroups.size()]);
         }
 
         /** Returns a new Builder for a IKE SA Proposal. */
@@ -338,13 +473,17 @@ public final class SaProposal {
          *
          * @return SaProposal the validated SaProposal.
          * @throws IllegalArgumentException if SaProposal is invalid.
-         * */
+         */
         public SaProposal buildOrThrow() {
             EncryptionTransform[] encryptionTransforms = buildEncryptAlgosOrThrow();
             PrfTransform[] prfTransforms = buildPrfsOrThrow();
-            IntegrityTransform[] integrityTransforms = buildIntegAlgosOrThrow();
-            DhGroupTransform[] dhGroupTransforms = buildDhGroupsOrThrow();
+            IntegrityTransform[] integrityTransforms =
+                    mIsIkeProposal
+                            ? buildIntegAlgosForIkeOrThrow()
+                            : buildIntegAlgosForChildOrThrow();
 
+            DhGroupTransform[] dhGroupTransforms =
+                    mIsIkeProposal ? buildDhGroupsForIkeOrThrow() : buildDhGroupsForChildOrThrow();
             // IKE library only supports negotiating ESP Child SA.
             int protocol = mIsIkeProposal ? IkePayload.PROTOCOL_ID_IKE : IkePayload.PROTOCOL_ID_ESP;
 
@@ -396,8 +535,4 @@ public final class SaProposal {
     public static boolean isSupportedDhGroup(@DhGroup int dhGroup) {
         return SUPPORTED_DH_GROUP.contains(dhGroup);
     }
-
-    // TODO: Implement constructing SaProposal with a Builder that supports adding
-    // encryption/integrity algorithms, prf, and DH Group. And add explanation of usage of
-    // INTEGRITY_ALGORITHM_NONE and DH_GROUP_NONE.
 }
