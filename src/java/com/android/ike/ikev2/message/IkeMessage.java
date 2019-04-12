@@ -103,7 +103,15 @@ public final class IkeMessage {
         ikePayloadList = payloadList;
     }
 
-    static Provider getSecurityProvider() {
+    /**
+     * Get security provider for IKE library
+     *
+     * <p>Use BouncyCastleProvider as the default security provider.
+     *
+     * @return the security provider of IKE library.
+     */
+    public static Provider getSecurityProvider() {
+        // TODO: Move this getter out of IKE message package since not only this package uses it.
         return SECURITY_PROVIDER;
     }
 
@@ -142,7 +150,8 @@ public final class IkeMessage {
     }
 
     private static List<IkePayload> decodePayloadList(
-            @PayloadType int firstPayloadType, byte[] unencryptedPayloads) throws IkeException {
+            @PayloadType int firstPayloadType, boolean isResp, byte[] unencryptedPayloads)
+            throws IkeException {
         ByteBuffer inputBuffer = ByteBuffer.wrap(unencryptedPayloads);
         int currentPayloadType = firstPayloadType;
         // For supported payload
@@ -152,7 +161,7 @@ public final class IkeMessage {
 
         while (currentPayloadType != IkePayload.PAYLOAD_TYPE_NO_NEXT) {
             Pair<IkePayload, Integer> pair =
-                    IkePayloadFactory.getIkePayload(currentPayloadType, inputBuffer);
+                    IkePayloadFactory.getIkePayload(currentPayloadType, isResp, inputBuffer);
             IkePayload payload = pair.first;
 
             if (!(payload instanceof IkeUnsupportedPayload)) {
@@ -230,7 +239,7 @@ public final class IkeMessage {
     byte[] attachEncodedHeader(byte[] encodedIkeBody) {
         ByteBuffer outputBuffer =
                 ByteBuffer.allocate(IkeHeader.IKE_HEADER_LENGTH + encodedIkeBody.length);
-        ikeHeader.encodeToByteBuffer(outputBuffer);
+        ikeHeader.encodeToByteBuffer(outputBuffer, encodedIkeBody.length);
         outputBuffer.put(encodedIkeBody);
         return outputBuffer.array();
     }
@@ -318,13 +327,40 @@ public final class IkeMessage {
                 IkeSessionOptions ikeSessionOptions,
                 IkeSaRecord ikeSaRecord,
                 IkeMessage ikeMessage) {
-            // TODO: Implement it.
+            // TODO: Extract crypto attributes and call encrypt()
             return null;
+        }
+
+        //TODO: Create and use a container class for crypto algorithms and keys.
+        private byte[] encryptAndEncode(
+                IkeHeader ikeHeader,
+                @PayloadType int firstPayload,
+                byte[] unencryptedPayloads,
+                Mac integrityMac,
+                int checksumLen,
+                Cipher encryptCipher,
+                SecretKey eKey) {
+            IkeSkPayload skPayload =
+                    new IkeSkPayload(
+                            ikeHeader,
+                            firstPayload,
+                            unencryptedPayloads,
+                            integrityMac,
+                            checksumLen,
+                            encryptCipher,
+                            eKey);
+
+            ByteBuffer outputBuffer =
+                    ByteBuffer.allocate(IkeHeader.IKE_HEADER_LENGTH + skPayload.getPayloadLength());
+            ikeHeader.encodeToByteBuffer(outputBuffer, skPayload.getPayloadLength());
+            skPayload.encodeToByteBuffer(firstPayload, outputBuffer);
+
+            return outputBuffer.array();
         }
 
         @Override
         public IkeMessage decode(IkeHeader header, byte[] inputPacket) throws IkeException {
-            header.checkValidOrThrow(inputPacket.length);
+            header.checkInboundValidOrThrow(inputPacket.length);
 
             byte[] unencryptedPayloads =
                     Arrays.copyOfRange(
@@ -332,7 +368,8 @@ public final class IkeMessage {
 
             try {
                 List<IkePayload> supportedPayloadList =
-                        decodePayloadList(header.nextPayloadType, unencryptedPayloads);
+                        decodePayloadList(
+                                header.nextPayloadType, header.isResponseMsg, unencryptedPayloads);
                 return new IkeMessage(header, supportedPayloadList);
             } catch (NegativeArraySizeException | BufferUnderflowException e) {
                 // Invalid length error when parsing payload bodies.
@@ -347,7 +384,7 @@ public final class IkeMessage {
                 IkeHeader ikeHeader,
                 byte[] packet)
                 throws IkeException, GeneralSecurityException {
-            //TODO: Extract crypto params and call private decode method.
+            // TODO: Extract crypto params and call private decode method.
             return null;
         }
 
@@ -360,7 +397,7 @@ public final class IkeMessage {
                 SecretKey dKey)
                 throws IkeException, GeneralSecurityException {
 
-            header.checkValidOrThrow(inputPacket.length);
+            header.checkInboundValidOrThrow(inputPacket.length);
 
             if (header.nextPayloadType != IkePayload.PAYLOAD_TYPE_SK) {
                 // TODO: b/123372339 Handle message containing unprotected payloads.
@@ -375,7 +412,10 @@ public final class IkeMessage {
                 int firstPayloadType = pair.second;
 
                 List<IkePayload> supportedPayloadList =
-                        decodePayloadList(firstPayloadType, skPayload.getUnencryptedPayloads());
+                        decodePayloadList(
+                                firstPayloadType,
+                                header.isResponseMsg,
+                                skPayload.getUnencryptedPayloads());
 
                 return new IkeMessage(header, supportedPayloadList);
             } catch (NegativeArraySizeException | BufferUnderflowException e) {
